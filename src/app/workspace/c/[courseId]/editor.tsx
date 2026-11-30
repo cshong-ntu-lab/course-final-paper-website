@@ -4,7 +4,7 @@
 // - 30s-debounced autosave + Ctrl-S manual save + localStorage mirror
 // - File upload UX is added in task F (this file leaves the slot open)
 
-import { ArrowLeft, CircleHelp, PanelRight } from "lucide-react";
+import { ArrowLeft, CircleHelp, PanelRight, RotateCcw } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -36,6 +36,7 @@ import {
   removeArtifactBlocks,
 } from "@/lib/markdown/artifactBlock";
 import { MarkdownRenderer } from "@/lib/markdown/Renderer";
+import { DEFAULT_REPORT_TEMPLATE_MD } from "@/lib/reportTemplate";
 import { cn } from "@/lib/utils";
 import type { CoAuthor } from "@/lib/types";
 
@@ -594,6 +595,17 @@ export function ReportEditor({
     setDraft(value);
     queueAutosave({ contentMd: value });
   };
+  // Replace the whole body with the current default template. Goes through the
+  // normal autosave path, so ownership checks and hasNewChanges stay server-side.
+  const handleResetToTemplate = () => {
+    const ok = window.confirm(
+      "確定要重設為範本嗎？\n\n目前的內文會全部被範本取代，而且無法復原。標題、摘要、封面與已上傳的檔案不受影響。",
+    );
+    if (!ok) return;
+    setDraft(DEFAULT_REPORT_TEMPLATE_MD);
+    queueAutosave({ contentMd: DEFAULT_REPORT_TEMPLATE_MD });
+    toast.success("已重設為範本");
+  };
   const handleTitleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setTitle(e.target.value);
     queueAutosave({ title: e.target.value });
@@ -757,6 +769,9 @@ export function ReportEditor({
           <span className="bg-border h-5 w-px" />
           <Button variant="ghost" size="sm" onClick={openTour} data-tour="help">
             <CircleHelp className="mr-1.5 h-4 w-4" /> 教學
+          </Button>
+          <Button variant="ghost" size="sm" onClick={handleResetToTemplate}>
+            <RotateCcw className="mr-1.5 h-4 w-4" /> 重設為範本
           </Button>
           <Button
             variant="ghost"
