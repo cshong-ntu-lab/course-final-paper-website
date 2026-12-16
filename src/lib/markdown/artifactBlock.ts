@@ -56,6 +56,20 @@ export function artifactMarkdown(opts: { url: string; title?: string; ratio?: Ar
   ].join("\n");
 }
 
+/** Every well-formed ```artifact block in a report body, in order,
+ *  de-duplicated by URL. Used to list embedded pages for removal. */
+export function listArtifactBlocks(md: string): ArtifactBlock[] {
+  const seen = new Set<string>();
+  const out: ArtifactBlock[] = [];
+  for (const m of md.matchAll(/^```artifact[ \t]*\n([\s\S]*?)^```[ \t]*$/gm)) {
+    const block = parseArtifactBlock(m[1] ?? "");
+    if (!block || seen.has(block.url)) continue;
+    seen.add(block.url);
+    out.push(block);
+  }
+  return out;
+}
+
 /** Remove every ```artifact block that points at `url` (used after deleting
  *  the uploaded file). */
 export function removeArtifactBlocks(md: string, url: string): string {

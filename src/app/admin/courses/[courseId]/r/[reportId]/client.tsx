@@ -4,14 +4,19 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 
-import { adminSaveReportAction } from "@/actions/adminReport";
+import { adminRemoveArtifactAction, adminSaveReportAction } from "@/actions/adminReport";
 import { publishReportAction, withdrawReportAction } from "@/actions/publish";
 import {
   ADMIN_EDIT_SUMMARY_MAX,
   ADMIN_EDIT_TITLE_MAX,
   reportEditFingerprint,
 } from "@/lib/adminReportEdit";
-import { ARTIFACT_MAX_BYTES, isHtmlFile } from "@/lib/markdown/artifactBlock";
+import {
+  ARTIFACT_MAX_BYTES,
+  type ArtifactBlock,
+  isHtmlFile,
+  listArtifactBlocks,
+} from "@/lib/markdown/artifactBlock";
 import { MarkdownRenderer } from "@/lib/markdown/Renderer";
 import { Button } from "@/components/ui/button";
 import { StatusTag } from "@/components/ui/StatusTag";
@@ -113,6 +118,9 @@ export function ReportReviewClient({
   const [editSummary, setEditSummary] = React.useState("");
   const [editContent, setEditContent] = React.useState("");
   const [saving, setSaving] = React.useState(false);
+  const [removeTarget, setRemoveTarget] = React.useState<ArtifactBlock | null>(null);
+  const [removing, setRemoving] = React.useState(false);
+  const embeddedPages = React.useMemo(() => listArtifactBlocks(contentMd), [contentMd]);
   const [embedding, setEmbedding] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const router = useRouter();
@@ -176,6 +184,30 @@ export function ReportReviewClient({
       showToast("儲存失敗，請稍後再試。");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleRemoveArtifact() {
+    if (!removeTarget) return;
+    setRemoving(true);
+    try {
+      const result = await adminRemoveArtifactAction(reportId, removeTarget.url);
+      if (!result.ok) {
+        showToast("移除失敗，請稍後再試。");
+        return;
+      }
+      setContentMd(result.contentMd);
+      markDraftChanged(result.hasNewChanges);
+      setRemoveTarget(null);
+      showToast(
+        snapshotMd !== null ? "已從草稿移除。按「發布新版本」後公開頁才會拿掉。" : "已從草稿移除。",
+        6000,
+      );
+      router.refresh();
+    } catch {
+      showToast("移除失敗，請稍後再試。");
+    } finally {
+      setRemoving(false);
     }
   }
 
@@ -318,6 +350,31 @@ export function ReportReviewClient({
           </Button>
         </div>
       </div>
+
+      {/* Embedded pages — remove one */}
+      {tab !== "edit" && embeddedPages.length > 0 && (
+        <div className="mb-5 rounded-md border border-border bg-surface">
+          <div className="border-b border-border px-5 py-2.5 font-mono text-2xs uppercase tracking-[0.08em] text-subtle">
+            嵌入的互動網頁（{embeddedPages.length}）
+          </div>
+          {embeddedPages.map((p) => (
+            <div
+              key={p.url}
+              className="flex items-center justify-between gap-4 border-b border-border px-5 py-2.5 last:border-b-0"
+            >
+              <span className="truncate text-sm">{p.title}</span>
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={() => setRemoveTarget(p)}
+                type="button"
+              >
+                移除
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="flex gap-7 border-b border-border">
@@ -580,6 +637,37 @@ export function ReportReviewClient({
               </Button>
               <Button onClick={handlePublish} disabled={pending} type="button">
                 {pending ? "發布中…" : "確認發布"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Remove embedded page dialog */}
+      {removeTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
+          <div className="w-full max-w-md rounded-lg border border-border bg-surface p-6 shadow-lg">
+            <h2 className="font-serif text-xl font-semibold text-destructive">移除互動網頁？</h2>
+            <p className="mt-2 text-sm leading-relaxed text-muted">
+              「{removeTarget.title}」會從同學的草稿中拿掉，上傳的 HTML 檔也會一併刪除。
+              {snapshotMd !== null && "公開頁要等按「發布新版本」後才會更新。"}
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button
+                variant="ghost"
+                onClick={() => setRemoveTarget(null)}
+                disabled={removing}
+                type="button"
+              >
+                取消
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={handleRemoveArtifact}
+                disabled={removing}
+                type="button"
+              >
+                {removing ? "移除中…" : "確認移除"}
               </Button>
             </div>
           </div>

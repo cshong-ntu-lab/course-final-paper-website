@@ -8,6 +8,7 @@ import {
   findRelativeAssetRefs,
   isAllowedArtifactUrl,
   isHtmlFile,
+  listArtifactBlocks,
   parseArtifactBlock,
   removeArtifactBlocks,
   storageDownloadUrl,
@@ -197,5 +198,34 @@ describe("storageDownloadUrl", () => {
     });
     expect(url.startsWith("http://127.0.0.1:9199/v0/b/")).toBe(true);
     expect(isAllowedArtifactUrl(url, BUCKET)).toBe(true);
+  });
+});
+
+describe("listArtifactBlocks", () => {
+  const other = URL_OK.replace("abc_page", "xyz_page");
+  const md = [
+    "# 內文",
+    artifactMarkdown({ url: URL_OK, title: "第一個" }),
+    "中間",
+    artifactMarkdown({ url: other, title: "第二個", ratio: "4:3" }),
+    artifactMarkdown({ url: URL_OK, title: "重複" }),
+    "```artifact\nnot-a-url\n```",
+  ].join("\n\n");
+
+  it("lists each embedded page once, in order", () => {
+    expect(listArtifactBlocks(md)).toEqual([
+      { url: URL_OK, title: "第一個", ratio: "16:9" },
+      { url: other, title: "第二個", ratio: "4:3" },
+    ]);
+  });
+
+  it("returns nothing when there are no blocks", () => {
+    expect(listArtifactBlocks("# 只有文字")).toEqual([]);
+  });
+
+  it("agrees with removeArtifactBlocks", () => {
+    expect(listArtifactBlocks(removeArtifactBlocks(md, URL_OK))).toEqual([
+      { url: other, title: "第二個", ratio: "4:3" },
+    ]);
   });
 });
