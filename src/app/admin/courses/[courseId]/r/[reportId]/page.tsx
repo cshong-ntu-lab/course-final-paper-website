@@ -100,9 +100,10 @@ export default async function ReportReviewPage({ params }: Props) {
         <ReportReviewClient
           reportId={reportId}
           report={{
-            title: report.title,
+            title: report.title ?? "",
             author: report.author,
-            contentMd: report.contentMd,
+            summary: report.summary ?? "",
+            contentMd: report.contentMd ?? "",
             updatedAtMs: report.updatedAt.toMillis(),
             publishedAtMs: report.publishedAt?.toMillis() ?? null,
             hasNewChanges: realHasNewChanges,

@@ -4,7 +4,13 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 
+import { adminSaveReportAction } from "@/actions/adminReport";
 import { publishReportAction, withdrawReportAction } from "@/actions/publish";
+import {
+  ADMIN_EDIT_SUMMARY_MAX,
+  ADMIN_EDIT_TITLE_MAX,
+  reportEditFingerprint,
+} from "@/lib/adminReportEdit";
 import { ARTIFACT_MAX_BYTES, isHtmlFile } from "@/lib/markdown/artifactBlock";
 import { MarkdownRenderer } from "@/lib/markdown/Renderer";
 import { Button } from "@/components/ui/button";
@@ -14,7 +20,7 @@ import { diffViewerStyles } from "@/lib/diff-viewer-theme";
 
 const ReactDiffViewer = dynamic(() => import("react-diff-viewer-continued"), { ssr: false });
 
-type Tab = "latest" | "diff" | "history";
+type Tab = "latest" | "diff" | "history" | "edit";
 type DiffMode = "source" | "rendered";
 
 interface SnapshotSummary {
@@ -32,6 +38,7 @@ interface Props {
   report: {
     title: string;
     author: string;
+    summary: string;
     contentMd: string;
     updatedAtMs: number;
     publishedAtMs: number | null;
@@ -56,6 +63,13 @@ const EMBED_ERRORS: Record<string, string> = {
   content_too_long: "報告內文已達長度上限，無法再嵌入。",
   forbidden: "只有管理員可以嵌入。",
   report_not_found: "找不到這份報告。",
+};
+
+const SAVE_ERRORS: Record<string, string> = {
+  invalid_input: "標題不可空白；標題最多 120 字、摘要最多 400 字。",
+  conflict: "同學剛剛修改過這份報告。請重新整理頁面，看過最新內容後再編輯。",
+  forbidden: "只有管理員可以編輯。",
+  not_found: "找不到這份報告。",
 };
 
 function relativeTime(ms: number): string {
@@ -86,6 +100,19 @@ export function ReportReviewClient({
   const [toast, setToast] = React.useState<string | null>(null);
   const [currentStatus, setCurrentStatus] = React.useState(report.status);
   const [contentMd, setContentMd] = React.useState(report.contentMd);
+  const [title, setTitle] = React.useState(report.title);
+  const [summary, setSummary] = React.useState(report.summary);
+  // Edit-tab working copy; `editBase` is what the edit started from, so the
+  // server can refuse the save if the student changed the draft meanwhile.
+  const [editBase, setEditBase] = React.useState<{
+    title: string;
+    summary: string;
+    contentMd: string;
+  } | null>(null);
+  const [editTitle, setEditTitle] = React.useState("");
+  const [editSummary, setEditSummary] = React.useState("");
+  const [editContent, setEditContent] = React.useState("");
+  const [saving, setSaving] = React.useState(false);
   const [embedding, setEmbedding] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const router = useRouter();
@@ -93,6 +120,63 @@ export function ReportReviewClient({
   function showToast(msg: string, ms = 3000) {
     setToast(msg);
     setTimeout(() => setToast(null), ms);
+  }
+
+  function markDraftChanged(newHasNewChanges: boolean) {
+    if (snapshotMd === null) return;
+    setHasNewChanges(newHasNewChanges);
+    if (!newHasNewChanges) return;
+    setCurrentStatus((s) =>
+      s === "published" ? "published-new" : s === "admin-withdrawn" ? "admin-withdrawn-new" : s,
+    );
+  }
+
+  const editDirty =
+    editBase !== null &&
+    (editTitle !== editBase.title ||
+      editSummary !== editBase.summary ||
+      editContent !== editBase.contentMd);
+
+  function startEdit() {
+    setEditBase({ title, summary, contentMd });
+    setEditTitle(title);
+    setEditSummary(summary);
+    setEditContent(contentMd);
+    setTab("edit");
+  }
+
+  function leaveEdit(next: Tab) {
+    if (editDirty && !window.confirm("尚未儲存的修改會遺失，確定離開？")) return;
+    setEditBase(null);
+    setTab(next);
+  }
+
+  async function handleSaveEdit() {
+    if (!editBase) return;
+    setSaving(true);
+    try {
+      const result = await adminSaveReportAction(
+        reportId,
+        { title: editTitle, summary: editSummary, contentMd: editContent },
+        await reportEditFingerprint(editBase),
+      );
+      if (!result.ok) {
+        showToast(SAVE_ERRORS[result.error] ?? "儲存失敗，請稍後再試。", 6000);
+        return;
+      }
+      setTitle(result.title);
+      setSummary(result.summary);
+      setContentMd(result.contentMd);
+      markDraftChanged(result.hasNewChanges);
+      setEditBase(null);
+      setTab("latest");
+      showToast("已儲存到同學的草稿。按「發布新版本」才會公開。", 6000);
+      router.refresh();
+    } catch {
+      showToast("儲存失敗，請稍後再試。");
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function handleEmbedFile(file: File) {
@@ -115,12 +199,7 @@ export function ReportReviewClient({
         return;
       }
       setContentMd(data.contentMd);
-      if (snapshotMd !== null) {
-        setHasNewChanges(data.contentMd !== snapshotMd);
-        setCurrentStatus((s) =>
-          s === "published" ? "published-new" : s === "admin-withdrawn" ? "admin-withdrawn-new" : s,
-        );
-      }
+      markDraftChanged(data.contentMd !== snapshotMd);
       setTab("latest");
       showToast("已嵌入文末。確認無誤後請按「發布新版本」才會公開。", 6000);
       router.refresh();
@@ -190,7 +269,7 @@ export function ReportReviewClient({
             <span className="text-xs text-subtle">· {relativeTime(report.updatedAtMs)} 更新</span>
           </div>
           <h1 className="font-serif text-2xl font-semibold leading-tight tracking-tight">
-            {report.title || "（未命名報告）"}
+            {title || "（未命名報告）"}
           </h1>
           <div className="mt-1.5 text-sm text-muted">作者　{report.author}</div>
         </div>
@@ -209,11 +288,20 @@ export function ReportReviewClient({
           <Button
             variant="secondary"
             onClick={() => fileInputRef.current?.click()}
-            disabled={embedding}
+            disabled={embedding || tab === "edit"}
             title="上傳學生的單一 HTML 檔，嵌入在報告文末（只改草稿，發布後才公開）"
             type="button"
           >
             {embedding ? "上傳中…" : "嵌入互動網頁"}
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={startEdit}
+            disabled={tab === "edit"}
+            title="修改同學的標題、摘要與內文（只改草稿，發布後才公開）"
+            type="button"
+          >
+            編輯報告
           </Button>
           {(isPublished || isWithdrawn) && (
             <Button
@@ -225,7 +313,7 @@ export function ReportReviewClient({
               {isWithdrawn ? "已撤下" : "撤下報告"}
             </Button>
           )}
-          <Button onClick={() => setPublishOpen(true)} type="button">
+          <Button onClick={() => setPublishOpen(true)} disabled={tab === "edit"} type="button">
             發布新版本
           </Button>
         </div>
@@ -233,10 +321,10 @@ export function ReportReviewClient({
 
       {/* Tabs */}
       <div className="flex gap-7 border-b border-border">
-        <button className={tabCls("latest")} onClick={() => setTab("latest")} type="button">
+        <button className={tabCls("latest")} onClick={() => leaveEdit("latest")} type="button">
           Latest
         </button>
-        <button className={tabCls("diff")} onClick={() => setTab("diff")} type="button">
+        <button className={tabCls("diff")} onClick={() => leaveEdit("diff")} type="button">
           Diff
           {hasNewChanges && (
             <span className="ml-1.5 inline-flex rounded border border-warning/40 bg-warning-soft px-1.5 py-0.5 font-mono text-2xs text-warning-fg">
@@ -244,15 +332,89 @@ export function ReportReviewClient({
             </span>
           )}
         </button>
-        <button className={tabCls("history")} onClick={() => setTab("history")} type="button">
+        <button className={tabCls("history")} onClick={() => leaveEdit("history")} type="button">
           History
         </button>
+        {tab === "edit" && (
+          <button className={tabCls("edit")} type="button">
+            編輯中
+          </button>
+        )}
       </div>
 
       <div className="pt-5">
         {tab === "latest" && (
           <div className="rounded-md border border-border bg-surface p-6">
             <MarkdownRenderer content={contentMd} />
+          </div>
+        )}
+
+        {tab === "edit" && (
+          <div className="space-y-4">
+            <p className="rounded-md border border-warning/40 bg-warning-soft px-4 py-2.5 text-sm text-warning-fg">
+              修改會存到同學的草稿，同學下次打開編輯頁就會看到；按「發布新版本」後才會公開。請在同學沒有編輯時操作，避免互相覆蓋。
+            </p>
+            <div>
+              <label htmlFor="admin-edit-title" className="mb-1.5 block text-sm font-medium">
+                標題
+              </label>
+              <input
+                id="admin-edit-title"
+                value={editTitle}
+                maxLength={ADMIN_EDIT_TITLE_MAX}
+                onChange={(e) => setEditTitle(e.target.value)}
+                className="border-border-strong bg-surface focus-visible:border-accent focus-visible:ring-accent-soft h-9 w-full rounded border px-3 text-sm focus-visible:ring-2 focus-visible:outline-none"
+              />
+            </div>
+            <div>
+              <label htmlFor="admin-edit-summary" className="mb-1.5 block text-sm font-medium">
+                摘要
+                <span className="ml-2 font-mono text-2xs text-subtle">
+                  {editSummary.length} / {ADMIN_EDIT_SUMMARY_MAX}
+                </span>
+              </label>
+              <textarea
+                id="admin-edit-summary"
+                value={editSummary}
+                maxLength={ADMIN_EDIT_SUMMARY_MAX}
+                onChange={(e) => setEditSummary(e.target.value)}
+                rows={3}
+                className="border-border-strong bg-surface focus-visible:border-accent focus-visible:ring-accent-soft w-full resize-y rounded border px-3 py-2 text-sm leading-relaxed focus-visible:ring-2 focus-visible:outline-none"
+              />
+            </div>
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div>
+                <label htmlFor="admin-edit-content" className="mb-1.5 block text-sm font-medium">
+                  內文（Markdown）
+                </label>
+                <textarea
+                  id="admin-edit-content"
+                  value={editContent}
+                  onChange={(e) => setEditContent(e.target.value)}
+                  spellCheck={false}
+                  className="border-border-strong bg-surface focus-visible:border-accent focus-visible:ring-accent-soft h-[70vh] w-full resize-y rounded border px-3 py-2 font-mono text-xs leading-relaxed focus-visible:ring-2 focus-visible:outline-none"
+                />
+              </div>
+              <div>
+                <div className="mb-1.5 text-sm font-medium">預覽</div>
+                <div className="h-[70vh] overflow-y-auto rounded-md border border-border bg-surface p-6">
+                  <MarkdownRenderer content={editContent} />
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="ghost"
+                onClick={() => leaveEdit("latest")}
+                disabled={saving}
+                type="button"
+              >
+                取消
+              </Button>
+              <Button onClick={handleSaveEdit} disabled={saving || !editDirty} type="button">
+                {saving ? "儲存中…" : "儲存草稿"}
+              </Button>
+            </div>
           </div>
         )}
 
