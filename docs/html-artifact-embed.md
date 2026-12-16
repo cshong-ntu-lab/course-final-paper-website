@@ -86,7 +86,17 @@ ratio: 16:9
 - `storage.rules` 由 CI 自動部署（`cloudbuild.yaml` / `cloudbuild-test.yaml` 的 `firebase deploy --only firestore:indexes,storage`），不需手動。
 - 前端以 `fetch` 讀 Storage，需要 bucket 已套用 repo 根目錄的 `cors.json`（GET、任意 origin）。若預覽出現 CORS 錯誤：`gcloud storage buckets update gs://<bucket> --cors-file=cors.json`。
 
-## 6. 不做
+## 6. 管理員代為嵌入
+
+學生沒有自己上傳時，管理員可以在審核頁（`/admin/courses/{courseId}/r/{reportId}`）按「嵌入互動網頁」，選一個 `.html` 檔。
+
+- 走 Route Handler `POST /api/admin/artifacts`（multipart：`reportId`、`file`、選填 `title`），不用 Server Action，因為 Server Action 的請求上限是 1MB。
+- `storage.rules` 只允許寫入自己的 uid 資料夾，所以由伺服器以 Admin SDK 寫入 `reports/{reportId}/{學生 uid}/{uploadId}_{name}.html`，metadata 與學生自己上傳的相同（`text/html`、`contentDisposition: attachment`、下載 token）。檔案會出現在學生的「檔案資源」，學生可自行移動或刪除。
+- §1 的區塊附加在**草稿文末**，title 取 HTML 的 `<title>`。`uploads` 紀錄多一個 `uploadedBy`（管理員 uid）。
+- 只改草稿：公開頁仍顯示上次發布的版本，管理員按「發布新版本」後才公開。
+- 若學生當時開著編輯頁，之後的自動儲存可能蓋掉這次的插入；請在學生沒有編輯時操作，發布前先看 Latest 分頁確認。
+
+## 7. 不做
 
 - 多檔案作品（HTML + 資料夾）、zip 上傳。
 - 作品之間或與外層頁面的通訊。

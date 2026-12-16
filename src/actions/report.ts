@@ -7,13 +7,14 @@ import { reportConverter } from "@/lib/firestore/converters";
 import { requireUser } from "@/lib/server/auth";
 import { syncReportToDrive } from "@/lib/server/drive";
 import { deleteStorageObject } from "@/lib/server/storage";
+import { computeHasNewChanges, REPORT_CONTENT_MAX } from "@/lib/reportChanges";
 import { normalizeTags, TAG_MAX_LEN, TAGS_MAX_COUNT } from "@/lib/tags";
 import type { CoAuthor, Report } from "@/lib/types";
 
 const TITLE_MAX = 120;
 const AUTHOR_MAX = 60;
 const SUMMARY_MAX = 400;
-const CONTENT_MAX = 200_000; // ~50K Chinese chars — plenty for a graduate paper
+const CONTENT_MAX = REPORT_CONTENT_MAX;
 const SUBTITLE_MAX = 200;
 const PULL_QUOTE_MAX = 200;
 const AUTHOR_BIO_MAX = 400;
@@ -166,25 +167,8 @@ export async function saveReportDraftAction(
       const data = snap.data()!;
       if (data.uid !== u.uid) return { ok: false as const, error: "forbidden" as const };
 
-      // Compute hasNewChanges:
-      // - If publishedContentMd is stored (set at publish time), compare the
-      //   current/incoming content directly against it. This gives a true diff:
-      //   add-then-delete returns false, not sticky-true.
-      // - Legacy reports (publishedContentMd missing) fall back to the old sticky
-      //   flag until their next publish sets the snapshot.
       const newContentMd = validated.contentMd !== undefined ? validated.contentMd : data.contentMd;
-      const everPublished = data.publishedAt !== null || data.adminWithdrawn === true;
-      let hasNewChanges: boolean;
-      if (!everPublished) {
-        hasNewChanges = false;
-      } else if (data.publishedContentMd !== undefined) {
-        hasNewChanges = newContentMd !== data.publishedContentMd;
-      } else {
-        // Legacy: fall back to sticky flag until next publish
-        const contentChanged =
-          validated.contentMd !== undefined && validated.contentMd !== data.contentMd;
-        hasNewChanges = contentChanged || data.hasNewChanges;
-      }
+      const hasNewChanges = computeHasNewChanges(data, newContentMd);
 
       tx.set(
         ref,
