@@ -1,9 +1,11 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
 import * as React from "react";
 
 import { publishReportAction, withdrawReportAction } from "@/actions/publish";
+import { ARTIFACT_MAX_BYTES, isHtmlFile } from "@/lib/markdown/artifactBlock";
 import { MarkdownRenderer } from "@/lib/markdown/Renderer";
 import { Button } from "@/components/ui/button";
 import { StatusTag } from "@/components/ui/StatusTag";
@@ -48,6 +50,14 @@ function formatDate(ms: number): string {
   });
 }
 
+const EMBED_ERRORS: Record<string, string> = {
+  not_html: "只能上傳 .html 檔。",
+  too_large: "檔案超過 10MB。",
+  content_too_long: "報告內文已達長度上限，無法再嵌入。",
+  forbidden: "只有管理員可以嵌入。",
+  report_not_found: "找不到這份報告。",
+};
+
 function relativeTime(ms: number): string {
   const secs = Math.floor((Date.now() - ms) / 1000);
   if (secs < 60) return "剛剛";
@@ -75,10 +85,50 @@ export function ReportReviewClient({
   const [pending, setPending] = React.useState(false);
   const [toast, setToast] = React.useState<string | null>(null);
   const [currentStatus, setCurrentStatus] = React.useState(report.status);
+  const [contentMd, setContentMd] = React.useState(report.contentMd);
+  const [embedding, setEmbedding] = React.useState(false);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const router = useRouter();
 
-  function showToast(msg: string) {
+  function showToast(msg: string, ms = 3000) {
     setToast(msg);
-    setTimeout(() => setToast(null), 3000);
+    setTimeout(() => setToast(null), ms);
+  }
+
+  async function handleEmbedFile(file: File) {
+    if (!isHtmlFile(file)) return showToast(EMBED_ERRORS.not_html!);
+    if (file.size > ARTIFACT_MAX_BYTES) return showToast(EMBED_ERRORS.too_large!);
+
+    const body = new FormData();
+    body.set("reportId", reportId);
+    body.set("file", file);
+    setEmbedding(true);
+    try {
+      const res = await fetch("/api/admin/artifacts", { method: "POST", body });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        contentMd?: string;
+      };
+      if (!res.ok || !data.ok || typeof data.contentMd !== "string") {
+        showToast(EMBED_ERRORS[data.error ?? ""] ?? "嵌入失敗，請稍後再試。");
+        return;
+      }
+      setContentMd(data.contentMd);
+      if (snapshotMd !== null) {
+        setHasNewChanges(data.contentMd !== snapshotMd);
+        setCurrentStatus((s) =>
+          s === "published" ? "published-new" : s === "admin-withdrawn" ? "admin-withdrawn-new" : s,
+        );
+      }
+      setTab("latest");
+      showToast("已嵌入文末。確認無誤後請按「發布新版本」才會公開。", 6000);
+      router.refresh();
+    } catch {
+      showToast("嵌入失敗，請稍後再試。");
+    } finally {
+      setEmbedding(false);
+    }
   }
 
   async function handlePublish() {
@@ -89,7 +139,7 @@ export function ReportReviewClient({
     if (result.ok) {
       setCurrentStatus("published");
       setHasNewChanges(false);
-      setSnapshotMd(report.contentMd);
+      setSnapshotMd(contentMd);
       showToast("已發布");
     } else {
       showToast("發布失敗，請稍後再試。");
@@ -145,6 +195,26 @@ export function ReportReviewClient({
           <div className="mt-1.5 text-sm text-muted">作者　{report.author}</div>
         </div>
         <div className="flex shrink-0 gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".html,.htm,text/html"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f) void handleEmbedFile(f);
+            }}
+          />
+          <Button
+            variant="secondary"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={embedding}
+            title="上傳學生的單一 HTML 檔，嵌入在報告文末（只改草稿，發布後才公開）"
+            type="button"
+          >
+            {embedding ? "上傳中…" : "嵌入互動網頁"}
+          </Button>
           {(isPublished || isWithdrawn) && (
             <Button
               variant="destructive"
@@ -182,7 +252,7 @@ export function ReportReviewClient({
       <div className="pt-5">
         {tab === "latest" && (
           <div className="rounded-md border border-border bg-surface p-6">
-            <MarkdownRenderer content={report.contentMd} />
+            <MarkdownRenderer content={contentMd} />
           </div>
         )}
 
@@ -213,7 +283,7 @@ export function ReportReviewClient({
                 <div className="overflow-hidden rounded-md border border-border">
                   <ReactDiffViewer
                     oldValue={snapshotMd ?? ""}
-                    newValue={report.contentMd}
+                    newValue={contentMd}
                     splitView={false}
                     useDarkTheme={false}
                     styles={diffViewerStyles}

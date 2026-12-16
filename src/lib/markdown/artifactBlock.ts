@@ -119,3 +119,38 @@ export function findRelativeAssetRefs(html: string): string[] {
   for (const m of html.matchAll(/url\(\s*(["']?)([^"')]+)\1\s*\)/gi)) add(m[2]);
   return [...found];
 }
+
+/** Append an ```artifact block (from `artifactMarkdown`) to the end of a
+ *  report body, separated by one blank line. Used when an admin embeds a
+ *  page into a student's report. */
+export function appendArtifactBlock(md: string, block: string): string {
+  const body = md.replace(/\s+$/, "");
+  return body ? `${body}\n\n${block}\n` : `${block}\n`;
+}
+
+/** Same sanitising as the client upload path, so server-side uploads get
+ *  the same kind of object names. Always ends in .html. */
+export function artifactStorageFilename(name: string): string {
+  const stem = name
+    .replace(/\.html?$/i, "")
+    .replace(/[^\w.\-]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^[._-]+|[._-]+$/g, "")
+    .slice(0, 75);
+  return `${stem || "page"}.html`;
+}
+
+/** Token-based download URL in the shape the Web SDK's getDownloadURL
+ *  returns (and that isAllowedArtifactUrl accepts). `emulatorHost` is e.g.
+ *  "127.0.0.1:9199" when running against the Storage emulator. */
+export function storageDownloadUrl(opts: {
+  bucket: string;
+  path: string;
+  token: string;
+  emulatorHost?: string;
+}): string {
+  const origin = opts.emulatorHost
+    ? `http://${opts.emulatorHost}`
+    : "https://firebasestorage.googleapis.com";
+  return `${origin}/v0/b/${opts.bucket}/o/${encodeURIComponent(opts.path)}?alt=media&token=${encodeURIComponent(opts.token)}`;
+}

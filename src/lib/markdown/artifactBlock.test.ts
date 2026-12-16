@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  appendArtifactBlock,
   artifactMarkdown,
+  artifactStorageFilename,
   extractHtmlTitle,
   findRelativeAssetRefs,
   isAllowedArtifactUrl,
   isHtmlFile,
   parseArtifactBlock,
   removeArtifactBlocks,
+  storageDownloadUrl,
 } from "./artifactBlock";
 
 const BUCKET = "demo.firebasestorage.app";
@@ -136,5 +139,63 @@ describe("findRelativeAssetRefs", () => {
       <img src="\${item.src}">
       <svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(#grad)"/></svg>`;
     expect(findRelativeAssetRefs(html)).toEqual([]);
+  });
+});
+
+describe("appendArtifactBlock", () => {
+  const block = artifactMarkdown({ url: URL_OK, title: "互動" });
+
+  it("adds the block after one blank line, trimming trailing whitespace", () => {
+    expect(appendArtifactBlock("# 標題\n\n內文\n\n\n  ", block)).toBe(
+      `# 標題\n\n內文\n\n${block}\n`,
+    );
+  });
+
+  it("handles an empty report", () => {
+    expect(appendArtifactBlock("", block)).toBe(`${block}\n`);
+    expect(appendArtifactBlock(" \n", block)).toBe(`${block}\n`);
+  });
+
+  it("produces a block that parses back to the same url", () => {
+    const md = appendArtifactBlock("內文", block);
+    const body = /```artifact\n([\s\S]*?)```/.exec(md)?.[1] ?? "";
+    expect(parseArtifactBlock(body)?.url).toBe(URL_OK);
+  });
+});
+
+describe("artifactStorageFilename", () => {
+  it("replaces non-ASCII and unsafe characters", () => {
+    expect(artifactStorageFilename("張容慈.html")).toBe("page.html");
+    expect(artifactStorageFilename("my page (v2).HTM")).toBe("my_page_v2.html");
+  });
+
+  it("always ends in .html", () => {
+    expect(artifactStorageFilename("report")).toBe("report.html");
+    expect(artifactStorageFilename("渡邊")).toBe("page.html");
+  });
+});
+
+describe("storageDownloadUrl", () => {
+  it("builds a URL that isAllowedArtifactUrl accepts", () => {
+    const url = storageDownloadUrl({
+      bucket: BUCKET,
+      path: "reports/r1/u1/abc__.html",
+      token: "t-1",
+    });
+    expect(url).toBe(
+      `https://firebasestorage.googleapis.com/v0/b/${BUCKET}/o/reports%2Fr1%2Fu1%2Fabc__.html?alt=media&token=t-1`,
+    );
+    expect(isAllowedArtifactUrl(url, BUCKET)).toBe(true);
+  });
+
+  it("uses the emulator host when given", () => {
+    const url = storageDownloadUrl({
+      bucket: BUCKET,
+      path: "reports/r/u/x.html",
+      token: "t",
+      emulatorHost: "127.0.0.1:9199",
+    });
+    expect(url.startsWith("http://127.0.0.1:9199/v0/b/")).toBe(true);
+    expect(isAllowedArtifactUrl(url, BUCKET)).toBe(true);
   });
 });
